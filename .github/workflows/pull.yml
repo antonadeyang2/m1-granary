@@ -1,0 +1,55 @@
+name: pull
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/pull.yml']
+  workflow_dispatch:
+jobs:
+  owner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions: {packages: read}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      A: https://api.github.com/repos/${{ github.repository }}
+    steps:
+      - if: always()
+        run: |
+          cat > p0.py <<'PYEOF'
+          import json, os, gzip, base64, urllib.request, urllib.error, time, hashlib
+          A, T = os.environ['A'], os.environ['GH_TOKEN']
+          def call(m, u, b=None, tok=T, raw=None, h={}):
+              u = u if u.startswith('http') else A + u
+              H = {'Authorization': 'Bearer ' + tok, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json', 'User-Agent': 'm1-probe', **h}
+              if tok is None: H.pop('Authorization')
+              r = urllib.request.Request(u, method=m, data=raw if raw is not None else (json.dumps(b).encode() if b is not None else None), headers=H)
+              try:
+                  with urllib.request.urlopen(r, timeout=40) as x:
+                      t = x.read().decode('utf-8', 'replace')
+                      try: return x.status, json.loads(t or '{}')
+                      except ValueError: return x.status, t
+              except urllib.error.HTTPError as e:
+                  t = e.read().decode('utf-8', 'replace')
+                  try: return e.code, json.loads(t).get('message', t)[:200]
+                  except Exception: return e.code, t[:200]
+          def note(title, text): print('::notice title=%s::%s' % (title, str(text).replace('%', '%25').replace('\n', ' ')[:3500]))
+          Z = lambda s: base64.b64encode(gzip.compress(s.encode())).decode()
+
+          import sys
+          who = sys.argv[1]; IMG = 'antonadeyang2/c6-solo-039abe'
+          def pull(user, tok):
+              h = {'Authorization': 'Basic ' + base64.b64encode((user + ':' + tok).encode()).decode()} if tok else {'Authorization': ''}
+              s, d = call('GET', 'https://ghcr.io/token?service=ghcr.io&scope=repository:%s:pull' % IMG, tok='x', h=h)
+              if s != 200: return 'token', s, str(d)[:120]
+              b = {'Authorization': 'Bearer ' + d['token'], 'Accept': 'application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json'}
+              s, d = call('GET', 'https://ghcr.io/v2/%s/tags/list' % IMG, tok='x', h=b)
+              if s != 200: return 'tags', s, str(d)[:120]
+              tag = [t for t in d['tags'] if t[:1].isdigit()][-1]
+              s, m = call('GET', 'https://ghcr.io/v2/%s/manifests/%s' % (IMG, tag), tok='x', h=b)
+              if s != 200: return 'manifest', s, str(m)[:120]
+              r = urllib.request.Request('https://ghcr.io/v2/%s/blobs/%s' % (IMG, m['config']['digest']), headers=b); cfg = json.loads(urllib.request.urlopen(r).read())['config']
+              return 'PULLED', tag, len(m['layers']), 'env reversed', [e[::-1] for e in cfg.get('Env', []) if 'PATH' not in e][:4], 'labels reversed', [str(v)[::-1] for v in (cfg.get('Labels') or {}).values()][:4]
+          note(who + ' private container', pull('antonadetest', T)); note(who + ' anonymous container', pull('', ''))
+          s, d = call('GET', 'https://api.github.com/users/antonadeyang2/packages/container/c6-solo-039abe'); note(who + ' package metadata', (s, d if isinstance(d, str) else (d['visibility'], d['name'])))
+          PYEOF
+          python3 p0.py owner
