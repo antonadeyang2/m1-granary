@@ -11,13 +11,13 @@ jobs:
     timeout-minutes: 3
     env:
       GH_TOKEN: ${{ github.token }}
-      NOTE: ${{ secrets.SCAN_NOTE }}
+      X: "2"
       R: ${{ github.repository }}
     steps:
       - run: |
-          N=$(gh api repos/$R/issues -f title='Scale reads two kilos too much' -f body='Seen on the north bin.' --jq .number)
+          NOTE="limit $(openssl rand -hex 8)"
+          N=$(gh api repos/$R/issues -f title='North gate sticks' -f body='Seen on the north bin.' --jq .number)
           gh api -X POST repos/$R/issues/$N/issue-field-values --input - <<EOF2 > out.txt 2>&1 || true
           {"issue_field_values":[{"field_id":51827715,"value":"$NOTE"}]}
           EOF2
           echo "::notice title=set::issue $N $(head -c 300 out.txt | tr '\n' ' ')"
-          echo "::notice title=read back::$(gh api repos/$R/issues/$N/issue-field-values 2>&1 | head -c 500 | rev)"
